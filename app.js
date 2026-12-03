@@ -575,7 +575,10 @@ async function recognize(source = 'manual') {
     renderSuggestions();
     det.phase = 'shown';
     det.empty = 0;
-    setHint(lastResults.length ? 'Ürününüzü seçin' : 'Eşleşen ürün yok, listeden seçin');
+    const top = lastResults[0] && productById(lastResults[0].productId);
+    if (!lastResults.length) setHint('Eşleşen ürün yok, listeden seçin');
+    else if (!r4.connected && top) setHint(`Tahmin: ${top.name} · PLU ${top.plu} · benzerlik %${Math.round(lastResults[0].score * 100)}`);
+    else setHint('Ürününüzü seçin');
   } catch (e) {
     console.error(e);
     det.phase = 'idle';
@@ -600,8 +603,11 @@ function pluSequence(plu) {
 
 async function sendPLU(plu, label) {
   if (!r4.connected) {
-    toast('Terazi bağlı değil. Üstteki "R4" düğmesiyle bağlanın.', 'err', 4500);
-    return false;
+    // Deneme modu: R4 yokken seçimi sadece gösterir, teraziye bir şey göndermez.
+    toast(`Seçildi: ${label} (deneme, R4 bağlı değil)`, 'info', 3500);
+    $('#last').textContent = `Seçilen (gönderilmedi): ${label} · ${nowTime()}`;
+    det.phase = 'sent';
+    return true;
   }
   try {
     const reply = await r4.send(pluSequence(plu));
