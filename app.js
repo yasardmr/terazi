@@ -117,6 +117,7 @@ const DEFAULTS = {
   autoDetect: true,
   sensitivity: 50,
   topN: 4,
+  minScore: 60,         // güven eşiği (%): altındaki tahminler "emin değil" sayılır
   pin: '',
   pluDigits: 4,
   digitMode: 'D',
@@ -576,9 +577,11 @@ async function recognize(source = 'manual') {
     det.phase = 'shown';
     det.empty = 0;
     const top = lastResults[0] && productById(lastResults[0].productId);
+    const pct = lastResults[0] ? pctOf(lastResults[0].score) : 0;
     if (!lastResults.length) setHint('Eşleşen ürün yok, listeden seçin');
-    else if (!r4.connected && top) setHint(`Tahmin: ${top.name} · PLU ${top.plu} · benzerlik %${Math.round(lastResults[0].score * 100)}`);
-    else setHint('Ürününüzü seçin');
+    else if (pct < settings.minScore) setHint(`Emin değil: en iyi tahmin %${pct} (eşik %${settings.minScore}). Doğru ürünü seçin ya da listeden bulun`);
+    else if (!r4.connected && top) setHint(`Tahmin: ${top.name} · PLU ${top.plu} · güven %${pct} (eşik %${settings.minScore})`);
+    else setHint(`Ürününüzü seçin · güven %${pct}`);
   } catch (e) {
     console.error(e);
     det.phase = 'idle';
@@ -586,12 +589,16 @@ async function recognize(source = 'manual') {
   }
 }
 
+// Benzerlik skorunu (kosinüs, 0–1) yüzdeye çevirir.
+const pctOf = (score) => Math.max(0, Math.min(100, Math.round(score * 100)));
+
 function renderSuggestions(sentId = null) {
   $('#sugg').innerHTML = lastResults.map((r, i) => {
     const p = productById(r.productId);
     if (!p) return '';
-    const w = Math.max(6, Math.min(100, Math.round(((r.score - 0.2) / 0.75) * 100)));
-    return `<button type="button" class="sug${i === 0 ? ' first' : ''}${sentId === p.id ? ' sent' : ''}" data-pid="${p.id}">${thumbHTML(p)}<span class="nm">${esc(p.name)}</span><span class="plu">PLU ${esc(p.plu)}</span><i class="bar" style="--w:${w}%"></i></button>`;
+    const pct = pctOf(r.score);
+    const low = pct < settings.minScore;
+    return `<button type="button" class="sug${i === 0 && !low ? ' first' : ''}${low ? ' low' : ''}${sentId === p.id ? ' sent' : ''}" data-pid="${p.id}">${thumbHTML(p)}<span class="nm">${esc(p.name)}</span><span class="plu">PLU ${esc(p.plu)} · <b class="pct">%${pct}</b></span><i class="bar" style="--w:${Math.max(4, pct)}%"></i></button>`;
   }).join('');
 }
 
@@ -1237,6 +1244,9 @@ function renderSettingsPane() {
     <h3>Ekran</h3>
     <label class="f" for="topN">Gösterilecek öneri sayısı</label>
     <select id="topN">${[2, 3, 4, 6].map((n) => `<option value="${n}" ${n === settings.topN ? 'selected' : ''}>${n}</option>`).join('')}</select>
+    <label class="f" for="minS">Güven eşiği: <span id="minSV">%${settings.minScore}</span></label>
+    <input class="range" type="range" id="minS" min="20" max="95" step="5" value="${settings.minScore}">
+    <p class="muted">Bu oranın altındaki tahminlerde "Emin değil" yazar ve kart soluk görünür. Satışta doğru ürünlerin yüzdesine bakıp eşiği biraz altına ayarlayın. Model değiştirirseniz oranlar da değişir.</p>
     <label class="switch"><span>Ekran hep açık kalsın</span><input type="checkbox" id="awake" ${settings.keepAwake ? 'checked' : ''}></label>
     <label class="f" for="cam">Kamera</label>
     <select id="cam"><option value="">Arka kamera (varsayılan)</option></select>
@@ -1270,6 +1280,7 @@ function renderSettingsPane() {
   $('#sens').oninput = (e) => { settings.sensitivity = Number(e.target.value); $('#sensV').textContent = settings.sensitivity; };
   $('#sens').onchange = () => saveSettings();
   $('#topN').onchange = (e) => { settings.topN = Number(e.target.value); saveSettings(); };
+  $('#minS').oninput = (e) => { settings.minScore = Number(e.target.value); $('#minSV').textContent = '%' + settings.minScore; saveSettings(); };
   $('#awake').onchange = (e) => { settings.keepAwake = e.target.checked; saveSettings(); keepAwake(); };
   fillCameraList();
   $('#setPin').onclick = changePin;
