@@ -155,6 +155,11 @@ tr.best td{background:var(--green2);font-weight:700}
       <button class="btn ghost" id="btnRecognize" type="button">Tanı</button>
       <button class="btn" id="btnList" type="button">Listeden seç</button>
     </div>
+    <div class="row" style="margin-top:8px">
+      <button class="btn ghost" id="btnFromPhoto" type="button">Test: galeriden fotoğrafla tanı</button>
+      <input type="file" id="testImg" accept="image/*" hidden>
+    </div>
+    <div id="testPrev" hidden style="margin-top:8px"><p class="muted" style="margin:0 0 4px">Test fotoğrafı (kapatmak için dokunun)</p><img alt="Test fotoğrafı" style="width:120px;height:120px;border-radius:10px;object-fit:cover;background:#f4f7f5"></div>
     <p class="last" id="last"></p>
     <div id="startBox"></div>
   </section>

@@ -543,6 +543,7 @@ setInterval(detTick, 200);
 
 function clearSale() {
   det.phase = 'idle';
+  $('#testPrev').hidden = true;
   det.empty = 0;
   det.recRef = null;
   lastResults = [];
@@ -550,7 +551,7 @@ function clearSale() {
   setHint(emptyRef || !settings.autoDetect ? HINT_IDLE : 'Ürünü tepsiye koyup "Tanı"ya basın');
 }
 
-async function recognize(source = 'manual') {
+async function recognize(source = 'manual', fromCanvas = null) {
   if (!products.length) { setHint('Henüz ürün yok'); return; }
   if (!index.items.length) {
     setHint(job.total ? 'Fotoğraflar işleniyor, biraz bekleyin' : 'Önce ürünlerin fotoğraflarını çekin');
@@ -567,14 +568,15 @@ async function recognize(source = 'manual') {
   det.phase = 'recognizing';
   setHint('Tanınıyor…');
   try {
-    const c = grabSquare(recCanvas);
+    const c = fromCanvas || grabSquare(recCanvas);
     if (!c) throw new Error('Kamera görüntüsü yok');
-    det.recRef = sampleGray();
+    det.recRef = fromCanvas ? null : sampleGray();
+    if (!fromCanvas) $('#testPrev').hidden = true;
     const enh = settings.enhance;
     const vec = await exclusive(() => engine.embed(prep(c, enh)));
     lastResults = rankProducts(vec, index.items).slice(0, settings.topN);
     renderSuggestions();
-    det.phase = 'shown';
+    det.phase = fromCanvas ? 'test' : 'shown'; // test sonucunu otomatik algılama silmesin
     det.empty = 0;
     const top = lastResults[0] && productById(lastResults[0].productId);
     const pct = lastResults[0] ? pctOf(lastResults[0].score) : 0;
@@ -613,7 +615,7 @@ async function sendPLU(plu, label) {
     // Deneme modu: R4 yokken seçimi sadece gösterir, teraziye bir şey göndermez.
     toast(`Seçildi: ${label} (deneme, R4 bağlı değil)`, 'info', 3500);
     $('#last').textContent = `Seçilen (gönderilmedi): ${label} · ${nowTime()}`;
-    det.phase = 'sent';
+    if (det.phase !== 'test') det.phase = 'sent';
     return true;
   }
   try {
@@ -622,7 +624,7 @@ async function sendPLU(plu, label) {
     if (reply === 'YANIT YOK') toast(`${label} gönderildi ama R4 onay vermedi`, 'err', 4000);
     else toast(`${label} teraziye gönderildi`);
     $('#last').textContent = `Son gönderilen: ${label} · ${nowTime()}`;
-    det.phase = 'sent';
+    if (det.phase !== 'test') det.phase = 'sent';
     return true;
   } catch (e) {
     toast('Gönderilemedi: ' + e.message, 'err', 5000);
@@ -640,6 +642,28 @@ $('#sugg').addEventListener('click', async (e) => {
 
 $('#btnRecognize').onclick = () => recognize('manual');
 $('#btnList').onclick = () => openListModal();
+
+// Test: kamera yerine galeriden seçilen fotoğrafla tanıma
+const testCanvas = document.createElement('canvas');
+let testUrl = null;
+$('#testPrev').onclick = () => { $('#testPrev').hidden = true; clearSale(); };
+$('#btnFromPhoto').onclick = () => $('#testImg').click();
+$('#testImg').onchange = async (e) => {
+  const f = e.target.files[0];
+  e.target.value = '';
+  if (!f) return;
+  try {
+    await fileToSquare(f, testCanvas);
+    if (testUrl) URL.revokeObjectURL(testUrl);
+    testUrl = URL.createObjectURL(f);
+    const pv = $('#testPrev');
+    $('img', pv).src = testUrl;
+    pv.hidden = false;
+    await recognize('test', testCanvas);
+  } catch (err) {
+    toast('Fotoğraf açılamadı: ' + err.message, 'err');
+  }
+};
 
 function openListModal() {
   return openModal(`<h2>Ürün seçin</h2>
@@ -907,24 +931,30 @@ async function storePhoto(blob) {
   scheduleEmbedding();
 }
 
+// Bir resim dosyasını kameradakiyle aynı biçime (kare, kenarlar gri) çizer.
+async function fileToSquare(file, canvas) {
+  const bmp = await createImageBitmap(file, { imageOrientation: 'from-image' });
+  canvas.width = canvas.height = SQ;
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  ctx.fillStyle = '#7f7f7f';
+  ctx.fillRect(0, 0, SQ, SQ);
+  const sc = Math.min(SQ / bmp.width, SQ / bmp.height);
+  const dw = bmp.width * sc, dh = bmp.height * sc;
+  ctx.drawImage(bmp, (SQ - dw) / 2, (SQ - dh) / 2, dw, dh);
+  bmp.close?.();
+  return canvas;
+}
+
 // Galeriden seçilen fotoğrafları kameradakiyle aynı biçime (kare, kenarlar gri) çevirip kaydeder.
 async function importImages(files) {
   const pid = teachId;
   let ok = 0, bad = 0;
   const c = document.createElement('canvas');
-  c.width = c.height = SQ;
-  const ctx = c.getContext('2d');
   for (let i = 0; i < files.length; i++) {
     if (teachId !== pid) break;
     toast(`Yükleniyor: ${i + 1} / ${files.length}`, 'info', 10000);
     try {
-      const bmp = await createImageBitmap(files[i], { imageOrientation: 'from-image' });
-      ctx.fillStyle = '#7f7f7f';
-      ctx.fillRect(0, 0, SQ, SQ);
-      const sc = Math.min(SQ / bmp.width, SQ / bmp.height);
-      const dw = bmp.width * sc, dh = bmp.height * sc;
-      ctx.drawImage(bmp, (SQ - dw) / 2, (SQ - dh) / 2, dw, dh);
-      bmp.close?.();
+      await fileToSquare(files[i], c);
       const blob = await new Promise((r) => c.toBlob(r, 'image/jpeg', 0.9));
       await storePhoto(blob);
       ok++;
