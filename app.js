@@ -1081,34 +1081,45 @@ function renderCompare() {
   let html = '';
   if (cmp.running || cmp.status) html += `<p class="muted">${esc(cmp.status)}</p>${cmp.running ? `<div class="prog"><i style="--w:${(cmp.progress * 100).toFixed(1)}%"></i></div>` : ''}`;
   if (cmp.results.length) {
-    const best = [...cmp.results].filter((r) => !r.error).sort((a, b) => b.top1 - a.top1 || b.top3 - a.top3 || a.ms - b.ms)[0];
-    html += `<div class="scroll"><table><thead><tr><th>Model</th><th class="n">İlk tahmin doğru</th><th class="n">İlk 3'te</th><th class="n">Foto başına</th><th></th></tr></thead><tbody>
+    const best = [...cmp.results].filter((r) => !r.error).sort((a, b) => b.top1 - a.top1 || b.margin - a.margin || a.ms - b.ms)[0];
+    html += `<div class="scroll"><table><thead><tr><th>Model</th><th class="n">İlk tahmin doğru</th><th class="n">İlk 3'te</th><th class="n">Ayrım</th><th class="n">Foto başına</th><th></th></tr></thead><tbody>
       ${cmp.results.map((r) => r.error
-        ? `<tr><td>${esc(MODELS[r.key].name)}</td><td colspan="4" class="muted">Hata: ${esc(r.error)}</td></tr>`
-        : `<tr class="${r === best ? 'best' : ''}"><td>${esc(variantName(r.key, r.enh))}<br><span class="muted">${esc(r.device)}</span></td><td class="n">%${(r.top1 * 100).toFixed(1)}</td><td class="n">%${(r.top3 * 100).toFixed(1)}</td><td class="n">${Math.round(r.ms)} ms</td><td>${r.key === settings.model && !!r.enh === !!settings.enhance ? '<span class="pill">Kullanılıyor</span>' : `<button class="btn small" type="button" data-usecmp="${r.key}" data-enh="${r.enh ? 1 : 0}">Kullan</button>`}</td></tr>`).join('')}
+        ? `<tr><td>${esc(MODELS[r.key].name)}</td><td colspan="5" class="muted">Hata: ${esc(r.error)}</td></tr>`
+        : `<tr class="${r === best ? 'best' : ''}"><td>${esc(variantName(r.key, r.enh))}<br><span class="muted">${esc(r.device)}</span></td><td class="n">%${(r.top1 * 100).toFixed(1)}</td><td class="n">%${(r.top3 * 100).toFixed(1)}</td><td class="n">${r.margin >= 0 ? '+' : ''}${r.margin.toFixed(1)}</td><td class="n">${Math.round(r.ms)} ms</td><td>${r.key === settings.model && !!r.enh === !!settings.enhance ? '<span class="pill">Kullanılıyor</span>' : `<button class="btn small" type="button" data-usecmp="${r.key}" data-enh="${r.enh ? 1 : 0}">Kullan</button>`}</td></tr>`).join('')}
       </tbody></table></div>
-      <p class="muted">${best?.n || 0} fotoğraf ve ${best?.products || 0} ürünle ölçüldü. Fark birkaç puansa daha hızlı modeli seçmek mantıklı.</p>`;
+      <p class="muted">${best?.nEval || 0} fotoğraf ve ${best?.products || 0} ürünle ölçüldü. Aynı seri çekimden gelen fotoğraflar birbirine karşı sayılmadı.</p>
+      <p class="muted"><b>Ayrım</b>: doğru ürünün puanı ile en yakın yanlış ürünün puanı arasındaki ortalama fark. Büyük olan daha güvenilir ayırıyor demektir; ilk tahmin oranları eşitse buna bakın.</p>`;
   }
   out.innerHTML = html;
   for (const b of $$('[data-usecmp]', out)) b.onclick = async () => { await setModel(b.dataset.usecmp); await setEnhance(b.dataset.enh === '1'); renderModelPane(); };
 }
 
-function samplePhotos(photoKeysByProduct, perProduct) {
+function samplePhotos(photosByProduct, perProduct) {
   const picked = [];
-  for (const [productId, ids] of photoKeysByProduct) {
-    if (ids.length < 2) continue;
-    const step = ids.length / Math.min(perProduct, ids.length);
-    for (let i = 0; i < Math.min(perProduct, ids.length); i++) picked.push({ productId, photoId: ids[Math.floor(i * step)] });
+  for (const [productId, list] of photosByProduct) {
+    if (list.length < 2) continue;
+    const step = list.length / Math.min(perProduct, list.length);
+    for (let i = 0; i < Math.min(perProduct, list.length); i++) {
+      const ph = list[Math.floor(i * step)];
+      picked.push({ productId, photoId: ph.id, t: ph.createdAt || 0 });
+    }
   }
   return picked;
 }
+
+// Aynı seri çekimden (birkaç saniye içinde) gelen fotoğraflar neredeyse aynıdır;
+// sınamada bunları dışarıda bırakmazsak sonuç gerçekte olduğundan iyi görünür.
+const BURST_MS = 15000;
 
 async function runComparison() {
   const keys = settings.compareKeys.filter((k) => MODELS[k]);
   if (!keys.length) return toast('En az bir model seçin', 'err');
   if (eng.loading) return toast('Satıştaki model hâlâ yükleniyor; bitince tekrar deneyin', 'err', 4500);
   const byProduct = new Map();
-  for (const p of products) byProduct.set(p.id, await db.getAllKeysBy('photos', 'productId', p.id));
+  for (const p of products) {
+    const list = (await db.getAllBy('photos', 'productId', p.id)).map((ph) => ({ id: ph.id, createdAt: ph.createdAt }));
+    byProduct.set(p.id, list);
+  }
   const sample = samplePhotos(byProduct, settings.comparePerProduct);
   const productCount = new Set(sample.map((s) => s.productId)).size;
   if (productCount < 2) return toast('En az 2 üründe en az 2\'şer fotoğraf gerekiyor', 'err', 4500);
@@ -1149,7 +1160,7 @@ async function runComparison() {
             rec = { model: vkey, photoId: s.photoId, productId: s.productId, vec };
             await db.put('embeddings', rec);
           }
-          items.push({ productId: s.productId, photoId: s.photoId, vec: rec.vec });
+          items.push({ productId: s.productId, photoId: s.photoId, t: s.t, vec: rec.vec });
           cmp.status = `${label}: ${i + 1} / ${sample.length} fotoğraf`;
           cmp.progress = (step + (i + 1) / sample.length) / total;
           if (i % 3 === 0) renderCompare();
@@ -1164,13 +1175,21 @@ async function runComparison() {
             msN++;
           }
         }
-        let top1 = 0, top3 = 0;
+        let top1 = 0, top3 = 0, marginSum = 0, nEval = 0;
         for (const it of items) {
-          const ranked = rankProducts(it.vec, items, it.photoId);
+          // Kendisini ve aynı seri çekimdeki kardeşlerini çıkar
+          const skip = new Set(items.filter((o) => o.productId === it.productId && Math.abs(o.t - it.t) < BURST_MS).map((o) => o.photoId));
+          if (!items.some((o) => o.productId === it.productId && !skip.has(o.photoId))) continue;
+          const ranked = rankProducts(it.vec, items, skip);
+          nEval++;
           if (ranked[0]?.productId === it.productId) top1++;
           if (ranked.slice(0, 3).some((r) => r.productId === it.productId)) top3++;
+          const right = ranked.find((r) => r.productId === it.productId)?.score ?? 0;
+          const wrong = ranked.find((r) => r.productId !== it.productId)?.score ?? 0;
+          marginSum += (right - wrong) * 100;
         }
-        cmp.results.push({ key, enh, top1: top1 / items.length, top3: top3 / items.length, ms: msSum / msN, device: `${engine.device} · ${engine.dtype}`, n: items.length, products: productCount });
+        if (!nEval) throw new Error('Her ürün için farklı zamanlarda çekilmiş fotoğraf gerekiyor (aynı seri çekim sayılmaz)');
+        cmp.results.push({ key, enh, top1: top1 / nEval, top3: top3 / nEval, margin: marginSum / nEval, nEval, ms: msSum / msN, device: `${engine.device} · ${engine.dtype}`, n: items.length, products: productCount });
         step++;
         cmp.progress = step / total;
         renderCompare();

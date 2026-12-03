@@ -295,7 +295,7 @@ export function dot(a, b) {
 export function rankProducts(query, items, excludePhotoId = null) {
   const best = new Map();
   for (const it of items) {
-    if (it.photoId === excludePhotoId) continue;
+    if (excludePhotoId instanceof Set ? excludePhotoId.has(it.photoId) : it.photoId === excludePhotoId) continue;
     const s = dot(query, it.vec);
     let a = best.get(it.productId);
     if (!a) { a = [-2, -2]; best.set(it.productId, a); }
