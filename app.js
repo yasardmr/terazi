@@ -125,7 +125,13 @@ const DEFAULTS = {
   cameraId: '',
   compareKeys: ['mobilenet-v3-large', 'dinov2-base', 'dinov3-base', 'siglip2-base'],
   comparePerProduct: 6,
+  enhance: false,        // buğu düzeltme (poşet buğusuna karşı yerel kontrast artırma)
+  compareEnhance: true,  // karşılaştırmada her modeli buğu düzeltmeyle de dene
 };
+
+// Parmak izleri model ve buğu düzeltme ayarına göre ayrı saklanır.
+const variantOf = (model = settings.model, enhance = settings.enhance) => (enhance ? model + '+bugu' : model);
+const variantName = (model, enhance) => MODELS[model].name + (enhance ? ' + buğu düzeltme' : '');
 let settings = structuredClone(DEFAULTS);
 let emptyRef = null;
 
@@ -248,6 +254,49 @@ async function blobToCanvas(blob) {
   return c;
 }
 
+// Buğu düzeltme: poşetin gri/beyaz örtüsünü kaldırıp rengi canlandırır.
+// Her karede en koyu ve en açık değerleri bulup aralığı açar, sonra doygunluğu artırır.
+// Öğretme fotoğrafına da canlı görüntüye de aynı işlem uygulanır; orijinal fotoğraflar değişmez.
+const enhCanvas = document.createElement('canvas');
+function enhanceCanvas(src) {
+  const w = src.width, h = src.height;
+  enhCanvas.width = w;
+  enhCanvas.height = h;
+  const ctx = enhCanvas.getContext('2d', { willReadFrequently: true });
+  ctx.drawImage(src, 0, 0);
+  const img = ctx.getImageData(0, 0, w, h);
+  const d = img.data;
+  const n = w * h;
+  const hLo = new Uint32Array(256);
+  const hHi = new Uint32Array(256);
+  for (let i = 0; i < d.length; i += 4) {
+    const r = d[i], g = d[i + 1], b = d[i + 2];
+    hLo[Math.min(r, g, b)]++;
+    hHi[Math.max(r, g, b)]++;
+  }
+  let acc = 0, lo = 0;
+  for (let v = 0; v < 256; v++) { acc += hLo[v]; if (acc >= n * 0.02) { lo = v; break; } }
+  acc = 0;
+  let hi = 255;
+  for (let v = 255; v >= 0; v--) { acc += hHi[v]; if (acc >= n * 0.01) { hi = v; break; } }
+  const range = Math.max(hi - lo, 70); // çok düz karede gürültüyü büyütme
+  const k = 255 / range;
+  const sat = 1.3;
+  for (let i = 0; i < d.length; i += 4) {
+    let r = (d[i] - lo) * k, g = (d[i + 1] - lo) * k, b = (d[i + 2] - lo) * k;
+    const y = r * 0.299 + g * 0.587 + b * 0.114;
+    r = y + (r - y) * sat;
+    g = y + (g - y) * sat;
+    b = y + (b - y) * sat;
+    d[i] = r < 0 ? 0 : r > 255 ? 255 : r;
+    d[i + 1] = g < 0 ? 0 : g > 255 ? 255 : g;
+    d[i + 2] = b < 0 ? 0 : b > 255 ? 255 : b;
+  }
+  ctx.putImageData(img, 0, 0);
+  return enhCanvas;
+}
+const prep = (canvas, enhance) => (enhance ? enhanceCanvas(canvas) : canvas);
+
 const detCanvas = document.createElement('canvas');
 detCanvas.width = detCanvas.height = 32;
 const detCtx = detCanvas.getContext('2d', { willReadFrequently: true });
@@ -306,7 +355,7 @@ async function ensureEngine(key) {
 }
 
 async function rebuildIndex() {
-  const key = settings.model;
+  const key = variantOf();
   const recs = await db.getAllBy('embeddings', 'model', key);
   const valid = new Set(products.map((p) => p.id));
   index.model = key;
@@ -326,8 +375,10 @@ async function runEmbeddingJob() {
     for (;;) {
       if (cmp.running) return;
       const key = settings.model;
+      const enh = settings.enhance;
+      const vkey = variantOf(key, enh);
       const photoKeys = await db.getAllKeys('photos');
-      const have = new Set((await db.getAllKeysBy('embeddings', 'model', key)).map((k) => k[1]));
+      const have = new Set((await db.getAllKeysBy('embeddings', 'model', vkey)).map((k) => k[1]));
       const todo = photoKeys.filter((id) => !have.has(id));
       if (!todo.length) return;
       const engine = await ensureEngine(key);
@@ -335,19 +386,19 @@ async function runEmbeddingJob() {
       job.total = todo.length;
       renderModelChip();
       for (const photoId of todo) {
-        if (settings.model !== key || cmp.running) break;
+        if (variantOf() !== vkey || cmp.running) break;
         const photo = await db.get('photos', photoId);
         if (!photo) { job.done++; continue; }
         const c = await blobToCanvas(photo.blob);
-        const vec = await exclusive(() => engine.embed(c));
+        const vec = await exclusive(() => engine.embed(prep(c, enh)));
         if (!(await db.get('photos', photoId))) { job.done++; continue; }
-        await db.put('embeddings', { model: key, photoId, productId: photo.productId, vec });
-        if (index.model === key) index.items.push({ productId: photo.productId, photoId, vec });
+        await db.put('embeddings', { model: vkey, photoId, productId: photo.productId, vec });
+        if (index.model === vkey) index.items.push({ productId: photo.productId, photoId, vec });
         job.done++;
         renderModelChip();
         updateModelProgress();
       }
-      if (settings.model === key && !cmp.running) return;
+      if (variantOf() === vkey && !cmp.running) return;
     }
   } catch (e) {
     console.error(e);
@@ -405,7 +456,7 @@ function engineStateText() {
 
 function renderModelChip() {
   const chip = $('#chipModel');
-  const name = MODELS[settings.model].name;
+  const name = MODELS[settings.model].name + (settings.enhance ? ' +buğu' : '');
   chip.classList.remove('ok', 'bad');
   let text;
   if (eng.engine && eng.key === settings.model) { text = `${name} · hazır`; chip.classList.add('ok'); }
@@ -429,7 +480,7 @@ function updateModelProgress() {
     bar.style.setProperty('--w', w.toFixed(1) + '%');
   }
   const ed = $('#embDone');
-  if (ed) ed.textContent = index.model === settings.model ? index.items.length : 0;
+  if (ed) ed.textContent = index.model === variantOf() ? index.items.length : 0;
 }
 
 async function setModel(key) {
@@ -439,6 +490,15 @@ async function setModel(key) {
   await rebuildIndex();
   renderModelChip();
   startModel();
+}
+
+async function setEnhance(on) {
+  if (settings.enhance === on) return;
+  settings.enhance = on;
+  await saveSettings();
+  await rebuildIndex();
+  updateModelProgress();
+  scheduleEmbedding().catch(() => {});
 }
 
 // ---------- Satış ekranı ----------
@@ -511,7 +571,8 @@ async function recognize(source = 'manual') {
     const c = grabSquare(recCanvas);
     if (!c) throw new Error('Kamera görüntüsü yok');
     det.recRef = sampleGray();
-    const vec = await exclusive(() => engine.embed(c));
+    const enh = settings.enhance;
+    const vec = await exclusive(() => engine.embed(prep(c, enh)));
     lastResults = rankProducts(vec, index.items).slice(0, settings.topN);
     renderSuggestions();
     det.phase = 'shown';
@@ -886,6 +947,9 @@ async function renderModelPane() {
       <p class="muted">Ekran kartı hızlandırması (WebGPU): ${g.ok ? (g.f16 ? 'var, fp16 destekli' : 'var') : 'yok, işlemci kullanılacak'}</p>
       ${eng.error ? '<button class="btn small" id="retry" type="button">Yeniden dene</button>' : ''}
     </div>
+    <h3>Poşet buğusu</h3>
+    <label class="switch"><span>Buğu düzeltme (satışta kullan)</span><input type="checkbox" id="enhOn" ${settings.enhance ? 'checked' : ''}></label>
+    <p class="muted">Poşetin gri örtüsünü kaldırıp rengi canlandırır. Öğretme ve tanıma görüntüsüne aynı işlem uygulanır; orijinal fotoğraflar değişmez. Açıp kapatınca parmak izleri bir kez yeniden çıkarılır.</p>
     <h3>Modeller</h3>
     ${Object.entries(MODELS).map(([k, m]) => `<div class="card${k === cur ? ' on' : ''}">
       <h4>${esc(m.name)} <span class="muted">· ${esc(m.params)} parametre</span></h4>
@@ -895,6 +959,7 @@ async function renderModelPane() {
     <h3>Modelleri karşılaştır</h3>
     <p class="muted">Seçilen modeller sizin çektiğiniz fotoğraflarla sınanır: her fotoğraf diğerleriyle karşılaştırılır ve model doğru ürünü buldu mu diye sayılır. En az 2 üründe 2'şer fotoğraf gerekir. Modeller sırayla indirileceği için Wi-Fi'de yapın.</p>
     ${Object.entries(MODELS).map(([k, m]) => `<label class="switch"><span>${esc(m.name)}${m.heavy ? ' <span class="muted">(çok büyük)</span>' : ''}</span><input type="checkbox" data-cmp="${k}" ${settings.compareKeys.includes(k) ? 'checked' : ''}></label>`).join('')}
+    <label class="switch"><span>Her modeli buğu düzeltmeyle de dene</span><input type="checkbox" id="cmpEnh" ${settings.compareEnhance ? 'checked' : ''}></label>
     <label class="f" for="perP">Ürün başına kullanılacak en fazla fotoğraf</label>
     <select id="perP">${[4, 6, 8, 12, 20].map((n) => `<option value="${n}" ${n === settings.comparePerProduct ? 'selected' : ''}>${n}</option>`).join('')}</select>
     <div class="row" style="margin-top:12px"><button class="btn" id="cmpGo" type="button" ${cmp.running ? 'disabled' : ''}>Karşılaştırmayı başlat</button></div>
@@ -916,6 +981,12 @@ async function renderModelPane() {
       saveSettings();
     };
   }
+  $('#enhOn', pane).onchange = async (e) => {
+    if (cmp.running) { e.target.checked = settings.enhance; return toast('Karşılaştırma bitince değiştirin', 'err'); }
+    await setEnhance(e.target.checked);
+    renderModelPane();
+  };
+  $('#cmpEnh', pane).onchange = (e) => { settings.compareEnhance = e.target.checked; saveSettings(); };
   $('#perP', pane).onchange = (e) => { settings.comparePerProduct = Number(e.target.value); saveSettings(); };
   $('#cmpGo', pane).onclick = runComparison;
 }
@@ -930,12 +1001,12 @@ function renderCompare() {
     html += `<div class="scroll"><table><thead><tr><th>Model</th><th class="n">İlk tahmin doğru</th><th class="n">İlk 3'te</th><th class="n">Foto başına</th><th></th></tr></thead><tbody>
       ${cmp.results.map((r) => r.error
         ? `<tr><td>${esc(MODELS[r.key].name)}</td><td colspan="4" class="muted">Hata: ${esc(r.error)}</td></tr>`
-        : `<tr class="${r === best ? 'best' : ''}"><td>${esc(MODELS[r.key].name)}<br><span class="muted">${esc(r.device)}</span></td><td class="n">%${(r.top1 * 100).toFixed(1)}</td><td class="n">%${(r.top3 * 100).toFixed(1)}</td><td class="n">${Math.round(r.ms)} ms</td><td>${r.key === settings.model ? '<span class="pill">Kullanılıyor</span>' : `<button class="btn small" type="button" data-usecmp="${r.key}">Kullan</button>`}</td></tr>`).join('')}
+        : `<tr class="${r === best ? 'best' : ''}"><td>${esc(variantName(r.key, r.enh))}<br><span class="muted">${esc(r.device)}</span></td><td class="n">%${(r.top1 * 100).toFixed(1)}</td><td class="n">%${(r.top3 * 100).toFixed(1)}</td><td class="n">${Math.round(r.ms)} ms</td><td>${r.key === settings.model && !!r.enh === !!settings.enhance ? '<span class="pill">Kullanılıyor</span>' : `<button class="btn small" type="button" data-usecmp="${r.key}" data-enh="${r.enh ? 1 : 0}">Kullan</button>`}</td></tr>`).join('')}
       </tbody></table></div>
       <p class="muted">${best?.n || 0} fotoğraf ve ${best?.products || 0} ürünle ölçüldü. Fark birkaç puansa daha hızlı modeli seçmek mantıklı.</p>`;
   }
   out.innerHTML = html;
-  for (const b of $$('[data-usecmp]', out)) b.onclick = async () => { await setModel(b.dataset.usecmp); renderModelPane(); };
+  for (const b of $$('[data-usecmp]', out)) b.onclick = async () => { await setModel(b.dataset.usecmp); await setEnhance(b.dataset.enh === '1'); renderModelPane(); };
 }
 
 function samplePhotos(photoKeysByProduct, perProduct) {
@@ -965,6 +1036,8 @@ async function runComparison() {
   await jobPromise?.catch(() => {});
   // Bellek yetsin diye satıştaki modeli geçici olarak kapat.
   if (eng.engine) { const old = eng.engine; eng.engine = null; eng.key = null; await exclusive(() => old.dispose()); renderModelChip(); }
+  const variants = settings.compareEnhance ? [false, true] : [false];
+  const total = keys.length * variants.length;
   let step = 0;
   for (const key of keys) {
     const name = MODELS[key].name;
@@ -973,53 +1046,60 @@ async function runComparison() {
       cmp.status = `${name} indiriliyor / açılıyor…`;
       renderCompare();
       engine = await createEngine(key, (p) => { if (p.total) { cmp.status = `${name} indiriliyor: ${(p.loaded / 1048576).toFixed(0)} / ${(p.total / 1048576).toFixed(0)} MB`; renderCompare(); } });
-      const items = [];
-      let msSum = 0, msN = 0;
-      for (let i = 0; i < sample.length; i++) {
-        const s = sample[i];
-        let rec = await db.get('embeddings', [key, s.photoId]);
-        if (!rec) {
-          const photo = await db.get('photos', s.photoId);
-          if (!photo) continue;
-          const c = await blobToCanvas(photo.blob);
-          const t0 = performance.now();
-          const vec = await exclusive(() => engine.embed(c));
-          msSum += performance.now() - t0;
-          msN++;
-          rec = { model: key, photoId: s.photoId, productId: s.productId, vec };
-          await db.put('embeddings', rec);
+      for (const enh of variants) {
+        const label = variantName(key, enh);
+        const vkey = variantOf(key, enh);
+        const items = [];
+        let msSum = 0, msN = 0;
+        for (let i = 0; i < sample.length; i++) {
+          const s = sample[i];
+          let rec = await db.get('embeddings', [vkey, s.photoId]);
+          if (!rec) {
+            const photo = await db.get('photos', s.photoId);
+            if (!photo) continue;
+            const c = await blobToCanvas(photo.blob);
+            const t0 = performance.now();
+            const vec = await exclusive(() => engine.embed(prep(c, enh)));
+            msSum += performance.now() - t0;
+            msN++;
+            rec = { model: vkey, photoId: s.photoId, productId: s.productId, vec };
+            await db.put('embeddings', rec);
+          }
+          items.push({ productId: s.productId, photoId: s.photoId, vec: rec.vec });
+          cmp.status = `${label}: ${i + 1} / ${sample.length} fotoğraf`;
+          cmp.progress = (step + (i + 1) / sample.length) / total;
+          if (i % 3 === 0) renderCompare();
         }
-        items.push({ productId: s.productId, photoId: s.photoId, vec: rec.vec });
-        cmp.status = `${name}: ${i + 1} / ${sample.length} fotoğraf`;
-        cmp.progress = (step + (i + 1) / sample.length) / keys.length;
-        if (i % 3 === 0) renderCompare();
-      }
-      if (msN < 3) {
-        for (let i = 0; i < 3; i++) {
-          const photo = await db.get('photos', sample[i % sample.length].photoId);
-          const c = await blobToCanvas(photo.blob);
-          const t0 = performance.now();
-          await exclusive(() => engine.embed(c));
-          msSum += performance.now() - t0;
-          msN++;
+        if (msN < 3) {
+          for (let i = 0; i < 3; i++) {
+            const photo = await db.get('photos', sample[i % sample.length].photoId);
+            const c = await blobToCanvas(photo.blob);
+            const t0 = performance.now();
+            await exclusive(() => engine.embed(prep(c, enh)));
+            msSum += performance.now() - t0;
+            msN++;
+          }
         }
+        let top1 = 0, top3 = 0;
+        for (const it of items) {
+          const ranked = rankProducts(it.vec, items, it.photoId);
+          if (ranked[0]?.productId === it.productId) top1++;
+          if (ranked.slice(0, 3).some((r) => r.productId === it.productId)) top3++;
+        }
+        cmp.results.push({ key, enh, top1: top1 / items.length, top3: top3 / items.length, ms: msSum / msN, device: `${engine.device} · ${engine.dtype}`, n: items.length, products: productCount });
+        step++;
+        cmp.progress = step / total;
+        renderCompare();
       }
-      let top1 = 0, top3 = 0;
-      for (const it of items) {
-        const ranked = rankProducts(it.vec, items, it.photoId);
-        if (ranked[0]?.productId === it.productId) top1++;
-        if (ranked.slice(0, 3).some((r) => r.productId === it.productId)) top3++;
-      }
-      cmp.results.push({ key, top1: top1 / items.length, top3: top3 / items.length, ms: msSum / msN, device: `${engine.device} · ${engine.dtype}`, n: items.length, products: productCount });
     } catch (e) {
       console.error(e);
-      cmp.results.push({ key, error: e.message || String(e) });
+      cmp.results.push({ key, enh: false, error: e.message || String(e) });
+      step += variants.length;
+      cmp.progress = step / total;
+      renderCompare();
     } finally {
       if (engine) await exclusive(() => engine.dispose());
     }
-    step++;
-    cmp.progress = step / keys.length;
-    renderCompare();
   }
   cmp.running = false;
   cmp.status = `Karşılaştırma bitti (${nowTime()}).`;

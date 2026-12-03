@@ -33,6 +33,15 @@ Tanıma tamamen cihazın içinde yapılır. Fotoğraflar ve öğretilen ürünle
 | SigLIP 2 Base | `onnx-community/siglip2-base-patch16-256-ONNX` | Google |
 | DINOv2 Large | `Xenova/dinov2-large` | Çok büyük ve yavaş, isteğe bağlı |
 
+## Poşetli (buğulu) ürünler
+
+Poşet görüntüyü gri bir örtüyle kaplar. Önlem olarak:
+
+1. Ürünleri öğretirken gerçek poşetle, gerçek ışıkta çekin; ıslak/buğulu ve buruşuk poşet hallerini de ekleyin.
+2. Tepsinin üstüne sabit, yaygın (gölgesiz) ışık koyun.
+3. Yönetim > Model > "Buğu düzeltme"yi açın: kontrastı ve rengi geri getirir (öğretme ve tanıma görüntüsüne aynı işlem uygulanır).
+4. Karşılaştırma, her modeli düzeltmeli ve düzeltmesiz sınar; kendi poşetli ürünlerinizde hangisi iyiyse onu seçin.
+
 ## Yedek
 
 **Yönetim → Yedek → Yedeği indir** ürünleri ve fotoğrafları tek bir dosyaya kaydeder. Telefon değişirse ya da tarayıcı verileri silinirse **Yedekten geri yükle** ile her şey geri gelir.
