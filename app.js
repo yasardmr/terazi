@@ -838,6 +838,8 @@ async function renderTeach() {
     <div class="vwrap teachcam"><video playsinline muted autoplay></video><div class="roi"></div></div>
     <p class="muted">Ürünü tepsiye koyun. Farklı açılardan, az ve çok miktarda, poşetli ve poşetsiz 15–20 fotoğraf çekin. Seri çekimde düğmeyi basılı tutup ürünü yavaşça çevirin.</p>
     <div class="row"><button class="btn" id="shot" type="button">Fotoğraf çek</button><button class="btn ghost hold" id="burst" type="button">Basılı tut: seri çek</button></div>
+    <div class="row" style="margin-top:8px"><button class="btn ghost" id="pickImg" type="button">Galeriden fotoğraf yükle</button><input type="file" id="fileImg" accept="image/*" multiple hidden></div>
+    <p class="muted">Galeriden yüklerken ürünün fotoğrafın büyük kısmını kapladığı, tepsideki görünüme benzeyen fotoğrafları seçin. Birden çok fotoğraf seçebilirsiniz.</p>
     <div class="grid3" id="grid"></div>
     <p class="muted">Silmek için fotoğrafa dokunun.</p>
     <h3>Ürün bilgisi</h3>
@@ -849,6 +851,13 @@ async function renderTeach() {
   const grid = $('#grid', tp);
   for (const ph of photos.reverse()) appendGridItem(grid, ph.id, ph.blob, false);
   $('#shot', tp).onclick = () => capturePhoto();
+  const fileIn = $('#fileImg', tp);
+  $('#pickImg', tp).onclick = () => fileIn.click();
+  fileIn.onchange = async () => {
+    const files = [...fileIn.files];
+    fileIn.value = '';
+    if (files.length) await importImages(files);
+  };
   const burst = $('#burst', tp);
   burst.addEventListener('pointerdown', (e) => { e.preventDefault(); burst.setPointerCapture?.(e.pointerId); startBurst(burst); });
   for (const ev of ['pointerup', 'pointercancel', 'lostpointercapture']) burst.addEventListener(ev, stopBurst);
@@ -879,6 +888,47 @@ function appendGridItem(grid, id, blob, atStart = true) {
   if (atStart) grid.prepend(b); else grid.append(b);
 }
 
+// Kaydedilen fotoğrafı ızgaraya ve sayaçlara ekler, parmak izi çıkarmayı başlatır.
+async function storePhoto(blob) {
+  const id = await db.add('photos', { productId: teachId, blob, createdAt: Date.now() });
+  counts.set(teachId, (counts.get(teachId) || 0) + 1);
+  if (!thumbs.has(teachId)) thumbs.set(teachId, URL.createObjectURL(blob));
+  const grid = $('#grid');
+  if (grid) appendGridItem(grid, id, blob);
+  const pc = $('#phCount');
+  if (pc) pc.textContent = `${counts.get(teachId)} fotoğraf`;
+  scheduleEmbedding();
+}
+
+// Galeriden seçilen fotoğrafları kameradakiyle aynı biçime (kare, kenarlar gri) çevirip kaydeder.
+async function importImages(files) {
+  const pid = teachId;
+  let ok = 0, bad = 0;
+  const c = document.createElement('canvas');
+  c.width = c.height = SQ;
+  const ctx = c.getContext('2d');
+  for (let i = 0; i < files.length; i++) {
+    if (teachId !== pid) break;
+    toast(`Yükleniyor: ${i + 1} / ${files.length}`, 'info', 10000);
+    try {
+      const bmp = await createImageBitmap(files[i], { imageOrientation: 'from-image' });
+      ctx.fillStyle = '#7f7f7f';
+      ctx.fillRect(0, 0, SQ, SQ);
+      const sc = Math.min(SQ / bmp.width, SQ / bmp.height);
+      const dw = bmp.width * sc, dh = bmp.height * sc;
+      ctx.drawImage(bmp, (SQ - dw) / 2, (SQ - dh) / 2, dw, dh);
+      bmp.close?.();
+      const blob = await new Promise((r) => c.toBlob(r, 'image/jpeg', 0.9));
+      await storePhoto(blob);
+      ok++;
+    } catch (e) {
+      console.warn(e);
+      bad++;
+    }
+  }
+  toast(`${ok} fotoğraf eklendi${bad ? `, ${bad} tanesi açılamadı` : ''}`, bad ? 'err' : 'info', 4000);
+}
+
 async function capturePhoto() {
   if (capturing) return;
   capturing = true;
@@ -886,15 +936,8 @@ async function capturePhoto() {
     const c = grabSquare(shotCanvas);
     if (!c) { toast('Kamera hazır değil', 'err'); return; }
     const blob = await new Promise((r) => c.toBlob(r, 'image/jpeg', 0.9));
-    const id = await db.add('photos', { productId: teachId, blob, createdAt: Date.now() });
-    counts.set(teachId, (counts.get(teachId) || 0) + 1);
-    if (!thumbs.has(teachId)) thumbs.set(teachId, URL.createObjectURL(blob));
-    const grid = $('#grid');
-    if (grid) appendGridItem(grid, id, blob);
-    const pc = $('#phCount');
-    if (pc) pc.textContent = `${counts.get(teachId)} fotoğraf`;
+    await storePhoto(blob);
     navigator.vibrate?.(30);
-    scheduleEmbedding();
   } catch (e) {
     toast('Fotoğraf kaydedilemedi: ' + e.message, 'err');
   } finally {
