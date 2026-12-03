@@ -1,0 +1,17 @@
+{
+  "name": "Terazi Tanıma",
+  "short_name": "Terazi",
+  "description": "Tepsideki ürünü kamerayla tanıyıp PLU numarasını teraziye gönderir",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#ffffff",
+  "theme_color": "#0f3b23",
+  "lang": "tr",
+  "icons": [
+    { "src": "icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}
