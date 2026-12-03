@@ -267,23 +267,21 @@ function enhanceCanvas(src) {
   const img = ctx.getImageData(0, 0, w, h);
   const d = img.data;
   const n = w * h;
-  const hLo = new Uint32Array(256);
-  const hHi = new Uint32Array(256);
-  for (let i = 0; i < d.length; i += 4) {
-    const r = d[i], g = d[i + 1], b = d[i + 2];
-    hLo[Math.min(r, g, b)]++;
-    hHi[Math.max(r, g, b)]++;
+  // Her renk kanalı kendi aralığında açılır: buğuyu da poşetin renk kaymasını (ör. yeşil) da azaltır.
+  const hist = [new Uint32Array(256), new Uint32Array(256), new Uint32Array(256)];
+  for (let i = 0; i < d.length; i += 4) { hist[0][d[i]]++; hist[1][d[i + 1]]++; hist[2][d[i + 2]]++; }
+  const lo = [0, 0, 0], k = [1, 1, 1];
+  for (let c = 0; c < 3; c++) {
+    let acc = 0, l = 0, h = 255;
+    for (let v = 0; v < 256; v++) { acc += hist[c][v]; if (acc >= n * 0.02) { l = v; break; } }
+    acc = 0;
+    for (let v = 255; v >= 0; v--) { acc += hist[c][v]; if (acc >= n * 0.01) { h = v; break; } }
+    lo[c] = l;
+    k[c] = 255 / Math.max(h - l, 60); // çok düz karede gürültüyü büyütme
   }
-  let acc = 0, lo = 0;
-  for (let v = 0; v < 256; v++) { acc += hLo[v]; if (acc >= n * 0.02) { lo = v; break; } }
-  acc = 0;
-  let hi = 255;
-  for (let v = 255; v >= 0; v--) { acc += hHi[v]; if (acc >= n * 0.01) { hi = v; break; } }
-  const range = Math.max(hi - lo, 70); // çok düz karede gürültüyü büyütme
-  const k = 255 / range;
-  const sat = 1.3;
+  const sat = 1.2;
   for (let i = 0; i < d.length; i += 4) {
-    let r = (d[i] - lo) * k, g = (d[i + 1] - lo) * k, b = (d[i + 2] - lo) * k;
+    let r = (d[i] - lo[0]) * k[0], g = (d[i + 1] - lo[1]) * k[1], b = (d[i + 2] - lo[2]) * k[2];
     const y = r * 0.299 + g * 0.587 + b * 0.114;
     r = y + (r - y) * sat;
     g = y + (g - y) * sat;
