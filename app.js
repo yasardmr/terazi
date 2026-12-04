@@ -1213,7 +1213,9 @@ async function runComparison() {
 
 // --- Terazi (R4) sekmesi ---
 const PRESETS = [['Sağ ok', 'KRIGHT'], ['Enter', 'KENTER'], ['586 beklemesi (1,2 sn)', 'W1200'], ['Sağ ok + Enter', 'KRIGHT W400 KENTER'], ['Hiçbiri', '']];
-const TEST_KEYS = [['Sağ ok', 'RIGHT'], ['Sol ok', 'LEFT'], ['Enter', 'ENTER'], ['Tuş takımı Enter', 'KPENTER'], ['Esc', 'ESC'], ['Geri sil', 'BKSP'], ['Tab', 'TAB'], ['Num Lock', 'NUMLOCK']];
+const TEST_KEYS = [['Sağ ok', 'RIGHT'], ['Sol ok', 'LEFT'], ['Yukarı ok', 'UP'], ['Aşağı ok', 'DOWN'], ['Enter', 'ENTER'], ['Tuş takımı Enter', 'KPENTER'], ['Esc', 'ESC'], ['Geri sil', 'BKSP'], ['Tab', 'TAB'], ['Boşluk', 'SPACE'], ['Num Lock', 'NUMLOCK'],
+  ['Home', 'HOME'], ['End', 'END'], ['Page Up', 'PGUP'], ['Page Down', 'PGDN'], ['Insert', 'INSERT'], ['Delete', 'DELETE'], ['Tuş takımı +', 'KPPLUS'], ['Tuş takımı -', 'KPMINUS'], ['Tuş takımı *', 'KPSTAR'], ['Tuş takımı /', 'KPSLASH'], ['Tuş takımı .', 'KPDOT'],
+  ...Array.from({ length: 12 }, (_, i) => [`F${i + 1}`, `F${i + 1}`]), ['P', 'P']];
 const TOKEN_RE = /^(K[A-Z0-9_]+|W\d{1,5}|[DN]\d{1,8})$/;
 
 function renderR4Pane() {
