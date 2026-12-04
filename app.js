@@ -121,7 +121,7 @@ const DEFAULTS = {
   pin: '',
   pluDigits: 4,
   digitMode: 'D',
-  afterPlu: 'KRIGHT',
+  afterPlu: 'KP',
   keepAwake: true,
   cameraId: '',
   compareKeys: ['mobilenet-v3-large', 'dinov2-base', 'dinov3-base', 'siglip2-base'],
