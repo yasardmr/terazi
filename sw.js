@@ -2,7 +2,7 @@
 // Modelleri Transformers.js ve uygulama kendi önbelleklerinde saklar; burada yalnızca uygulama dosyaları
 // ve jsDelivr'dan gelen kütüphaneler tutulur.
 
-const VERSION = 'terazi-v1.1.8';
+const VERSION = 'terazi-v1.1.9';
 const RUNTIME = 'terazi-runtime-v1';
 const SHELL = [
   './',
@@ -17,7 +17,10 @@ const SHELL = [
 ];
 
 self.addEventListener('install', (event) => {
-  event.waitUntil(caches.open(VERSION).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));
+  // Tarayıcının HTTP önbelleğini atla ki yeni sürümün dosyaları gerçekten yeni olsun.
+  event.waitUntil(caches.open(VERSION)
+    .then((c) => c.addAll(SHELL.map((u) => new Request(u, { cache: 'reload' }))))
+    .then(() => self.skipWaiting()));
 });
 
 self.addEventListener('activate', (event) => {

@@ -1518,7 +1518,19 @@ async function init() {
   renderStart();
   startCamera();
   keepAwake();
-  if ('serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js').catch((e) => console.warn('Service worker', e));
+  if ('serviceWorker' in navigator) {
+    // Yeni sürüm yüklenince sayfayı bir kez kendiliğinden yenile (veriler IndexedDB'de kalır).
+    const hadController = !!navigator.serviceWorker.controller;
+    let reloaded = false;
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (!hadController || reloaded) return;
+      reloaded = true;
+      location.reload();
+    });
+    navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' })
+      .then((reg) => reg.update())
+      .catch((e) => console.warn('Service worker', e));
+  }
   navigator.storage?.persist?.().catch(() => {});
   r4.restore().then((ok) => { if (ok) toast('R4\'e yeniden bağlanıldı'); });
   maybeStartModel();
