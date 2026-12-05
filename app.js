@@ -600,7 +600,7 @@ function renderSuggestions(sentId = null) {
     if (!p) return '';
     const pct = pctOf(r.score);
     const low = pct < settings.minScore;
-    return `<button type="button" class="sug${i === 0 && !low ? ' first' : ''}${low ? ' low' : ''}${sentId === p.id ? ' sent' : ''}" data-pid="${p.id}">${thumbHTML(p)}<span class="nm">${esc(p.name)}</span><span class="plu">PLU ${esc(p.plu)} · <b class="pct">%${pct}</b></span><i class="bar" style="--w:${Math.max(4, pct)}%"></i></button>`;
+    return `<button type="button" class="sug${i === 0 && !low ? ' first' : ''}${low ? ' low' : ''}${sentId === p.id ? ' sent' : ''}" data-pid="${p.id}">${thumbHTML(p)}<span class="nm">${esc(p.name)}</span><span class="plu">${esc(pluText(p))} · <b class="pct">%${pct}</b></span><i class="bar" style="--w:${Math.max(4, pct)}%"></i></button>`;
   }).join('');
 }
 
@@ -610,7 +610,14 @@ function pluSequence(plu) {
   return `${settings.digitMode}${padded} ${settings.afterPlu}`.trim();
 }
 
-async function sendPLU(plu, label) {
+// Hızlı tuş: terazi PC klavyesinden gelen harfleri hızlı tuş olarak okuyor (A = 1. hızlı tuş … Z = 26.).
+// Ürüne hızlı tuş numarası verilmişse PLU numarası yerine o harf gönderilir; PLU tuşu gerekmez.
+const speedLetter = (n) => (n >= 1 && n <= 26 ? String.fromCharCode(64 + n) : '');
+const pluText = (p) => `PLU ${p.plu}${p.speedKey ? ` · Hızlı tuş ${p.speedKey} (${speedLetter(p.speedKey)})` : ''}`;
+const productCommand = (p) => (p.speedKey ? `K${speedLetter(p.speedKey)}` : pluSequence(p.plu));
+const sendProduct = (p) => sendPLU(p.plu, `${p.name} (${pluText(p)})`, productCommand(p));
+
+async function sendPLU(plu, label, cmd = null) {
   if (!r4.connected) {
     // Deneme modu: R4 yokken seçimi sadece gösterir, teraziye bir şey göndermez.
     toast(`Seçildi: ${label} (deneme, R4 bağlı değil)`, 'info', 3500);
@@ -619,7 +626,7 @@ async function sendPLU(plu, label) {
     return true;
   }
   try {
-    const reply = await r4.send(pluSequence(plu));
+    const reply = await r4.send(cmd || pluSequence(plu));
     if (reply.startsWith('ERR')) throw new Error(reply);
     if (reply === 'YANIT YOK') toast(`${label} gönderildi ama R4 onay vermedi`, 'err', 4000);
     else toast(`${label} teraziye gönderildi`);
@@ -637,7 +644,7 @@ $('#sugg').addEventListener('click', async (e) => {
   if (!b) return;
   const p = productById(Number(b.dataset.pid));
   if (!p) return;
-  if (await sendPLU(p.plu, `${p.name} (PLU ${p.plu})`)) renderSuggestions(p.id);
+  if (await sendProduct(p)) renderSuggestions(p.id);
 });
 
 $('#btnRecognize').onclick = () => recognize('manual');
@@ -676,7 +683,7 @@ function openListModal() {
       const draw = () => {
         const q = trLower($('#q', box).value);
         const list = products.filter((p) => !q || trLower(p.name).includes(q) || String(p.plu).includes(q));
-        $('#ml', box).innerHTML = list.map((p) => `<button type="button" data-pid="${p.id}"><span>${esc(p.name)}</span><span class="muted">PLU ${esc(p.plu)}</span></button>`).join('') || '<p class="muted">Ürün bulunamadı</p>';
+        $('#ml', box).innerHTML = list.map((p) => `<button type="button" data-pid="${p.id}"><span>${esc(p.name)}</span><span class="muted">${esc(pluText(p))}</span></button>`).join('') || '<p class="muted">Ürün bulunamadı</p>';
       };
       $('#q', box).addEventListener('input', draw);
       draw();
@@ -685,7 +692,7 @@ function openListModal() {
         const p = b && productById(Number(b.dataset.pid));
         if (!p) return;
         close();
-        await sendPLU(p.plu, `${p.name} (PLU ${p.plu})`);
+        await sendProduct(p);
       });
       $('#pluGo', box).onclick = async () => {
         const v = cleanPLU($('#pluIn', box).value);
@@ -783,7 +790,7 @@ function renderProductsPane() {
     <p class="muted">${products.length} ürün · ${totalPhotos()} fotoğraf. Her ürüne 15–20 fotoğraf çekin; 10'dan az fotoğrafı olanlar kırmızı görünür.</p>
     <ul class="plist">${products.map((p) => {
       const n = counts.get(p.id) || 0;
-      return `<li><button type="button" data-open="${p.id}">${thumbHTML(p)}<span><span class="nm">${esc(p.name)}</span><br><span class="muted">PLU ${esc(p.plu)}</span></span><span class="cnt${n < 10 ? ' low' : ''}">${n} foto</span></button></li>`;
+      return `<li><button type="button" data-open="${p.id}">${thumbHTML(p)}<span><span class="nm">${esc(p.name)}</span><br><span class="muted">${esc(pluText(p))}</span></span><span class="cnt${n < 10 ? ' low' : ''}">${n} foto</span></button></li>`;
     }).join('')}</ul>
     ${products.length ? '' : '<p class="muted">Henüz ürün yok. "Ürün ekle" ile başlayın ya da "Toplu ekle" ile listenizi yapıştırın.</p>'}`;
   $('#addP').onclick = addProductDialog;
@@ -865,7 +872,7 @@ async function renderTeach() {
   teachUrls = [];
   const tp = $('#teachPane');
   tp.innerHTML = `
-    <p><span class="pill">PLU ${esc(p.plu)}</span> <span class="muted" id="phCount">${photos.length} fotoğraf</span></p>
+    <p><span class="pill">${esc(pluText(p))}</span> <span class="muted" id="phCount">${photos.length} fotoğraf</span></p>
     <div class="vwrap teachcam"><video playsinline muted autoplay></video><div class="roi"></div></div>
     <p class="muted">Ürünü tepsiye koyun. Farklı açılardan, az ve çok miktarda, poşetli ve poşetsiz 15–20 fotoğraf çekin. Seri çekimde düğmeyi basılı tutup ürünü yavaşça çevirin.</p>
     <div class="row"><button class="btn" id="shot" type="button">Fotoğraf çek</button><button class="btn ghost hold" id="burst" type="button">Basılı tut: seri çek</button></div>
@@ -1000,11 +1007,14 @@ async function editProductDialog() {
   const r = await formDialog('Ürünü düzenle', [
     { name: 'name', label: 'Ürün adı', value: p.name },
     { name: 'plu', label: 'PLU numarası', value: p.plu, numeric: true },
+    { name: 'speedKey', label: 'Hızlı tuş no (1–26). Boş: PLU numarasıyla gönderilir', value: p.speedKey ? String(p.speedKey) : '', numeric: true, placeholder: 'Boş bırakılabilir' },
   ]);
   if (!r) return;
   const plu = cleanPLU(r.plu);
   if (!r.name || !plu || plu.length > 6) { toast('Ad boş olamaz, PLU 1–6 haneli olmalı', 'err'); return; }
-  await db.put('products', { ...p, name: r.name, plu });
+  const sk = r.speedKey ? Number(cleanPLU(r.speedKey)) : 0;
+  if (r.speedKey && !(sk >= 1 && sk <= 26)) { toast('Hızlı tuş 1 ile 26 arasında olmalı', 'err'); return; }
+  await db.put('products', { ...p, name: r.name, plu, speedKey: sk || undefined });
   await refreshProducts();
   renderTeach();
 }
