@@ -1236,6 +1236,10 @@ function renderR4Pane() {
     <p class="muted">Terazide PLU numarasını yazdıktan sonra hangi tuşun ürünü çağırdığını bulmak için tuşları tek tek deneyin. Bulduğunuz tuşu yukarıdaki kutuya yazın.</p>
     <div class="preset">${TEST_KEYS.map(([t, k]) => `<button class="btn small" type="button" data-key="${k}">${esc(t)}</button>`).join('')}</div>
     <div class="row" style="margin-top:10px"><input type="text" inputmode="numeric" id="testPlu" placeholder="Test PLU (ör. 12)" style="flex:1"><button class="btn" id="testGo" type="button">PLU gönder</button><button class="btn ghost" id="digitsOnly" type="button">Yalnız rakamlar</button></div>
+    <h3>Harf tuşları</h3>
+    <p class="muted">Terazi PC klavyesinden gelen harfleri hızlı tuş olarak okuyabilir. Menü 1880'de hangi harfin hangi hızlı tuşa denk geldiğini görmek için kullanın.</p>
+    <div class="preset">${'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('').map((c) => `<button class="btn small ghost" type="button" data-key="${c}">${c}</button>`).join('')}</div>
+    <div class="row" style="margin-top:10px"><input type="text" id="rawCmd" placeholder="Serbest komut (ör. KZ veya D12 W500 KZ)" autocapitalize="characters" spellcheck="false" autocomplete="off" style="flex:1"><button class="btn" id="rawGo" type="button">Gönder</button></div>
     <h3>R4 mesajları</h3>
     <div class="log" id="r4Log">${esc(r4Log.join('\n'))}</div>`;
   $('#r4Con').onclick = connectR4;
@@ -1262,6 +1266,13 @@ function renderR4Pane() {
       toast(`${b.textContent}: ${reply}`, reply.startsWith('OK') ? 'info' : 'err');
     };
   }
+  $('#rawGo').onclick = async () => {
+    const cmd = $('#rawCmd').value.trim().toUpperCase().replace(/\s+/g, ' ');
+    if (!cmd) return;
+    if (!r4.connected) return toast('Önce R4\'e bağlanın', 'err');
+    const reply = await r4.send(cmd).catch((e) => 'ERR ' + e.message);
+    toast(`${cmd}: ${reply}`, reply.startsWith('OK') ? 'info' : 'err');
+  };
   $('#testGo').onclick = async () => {
     const v = cleanPLU($('#testPlu').value);
     if (v) await sendPLU(v, `Test PLU ${v}`);

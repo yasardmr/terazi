@@ -2,7 +2,7 @@
 // Modelleri Transformers.js ve uygulama kendi önbelleklerinde saklar; burada yalnızca uygulama dosyaları
 // ve jsDelivr'dan gelen kütüphaneler tutulur.
 
-const VERSION = 'terazi-v1.2.0';
+const VERSION = 'terazi-v1.2.1';
 const RUNTIME = 'terazi-runtime-v1';
 const SHELL = [
   './',
