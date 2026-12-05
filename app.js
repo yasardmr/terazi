@@ -1229,24 +1229,38 @@ const TEST_KEYS = [['Sağ ok', 'RIGHT'], ['Sol ok', 'LEFT'], ['Yukarı ok', 'UP'
 const TOKEN_RE = /^(K[A-Z0-9_]+|W\d{1,5}|[DN]\d{1,8})$/;
 
 // PLU tuşu bulucu: terazinin PC klavyesinde hangi tuşu PLU tuşu olarak okuduğunu sırayla dener.
-// (Denenip PLU olmadığı görülenler: F1-F12, oklar, Home/End/PgUp/PgDn/Insert/Delete, Tab, Boşluk,
-//  tuş takımı + - * / . Enter, P harfi.)
+// Denenip PLU olmadığı görülenler: rakamlar (rakam yazar), harfler (A–Z = 1–26. hızlı tuş), Enter (girişi siler),
+// F1 (menü), F10 ve Delete (boş etiket), F2–F9, F11, F12, oklar, Home, End, Page Down, Insert, Tab, Boşluk,
+// tuş takımı + - * / . Enter.
 const FINDER_KEYS = [
-  ['ENTER', 'Enter'], ['BKSP', 'Geri sil (Backspace)'],
-  ['SHIFT+P', 'Shift + P'], ['CTRL+P', 'Ctrl + P'], ['ALT+P', 'Alt + P'],
-  ['SHIFT+ENTER', 'Shift + Enter'], ['CTRL+ENTER', 'Ctrl + Enter'], ['ALT+ENTER', 'Alt + Enter'],
-  ['SLASH', '/ (eğik çizgi)'], ['PERIOD', '. (nokta)'], ['COMMA', ', (virgül)'], ['MINUS', '- (eksi)'],
-  ['EQUAL', '= (eşittir)'], ['SEMICOLON', '; (noktalı virgül)'], ['QUOTE', "' (tırnak)"],
-  ['LBRACKET', '[ (köşeli ayraç)'], ['RBRACKET', '] (köşeli ayraç)'], ['BACKSLASH', '\\ (ters eğik çizgi)'],
-  ['GRAVE', '` (ters tırnak)'], ['INTL', '< > (Türkçe klavyedeki fazladan tuş)'],
-  ['CAPS', 'Caps Lock'], ['SCROLL', 'Scroll Lock'], ['APPS', 'Menü tuşu'], ['LGUI', 'Windows tuşu'],
-  ...'ABCDEFGHIJKLMNOQRSTUVWXYZ'.split('').map((c) => [c, `${c} harfi`]),
-  ['ESC', 'Esc'],
+  // Şu anki R4 programıyla da gönderilebilenler
+  ['KPGUP', 'Page Up'], ['KBKSP', 'Geri sil (Backspace)'], ['KNUMLOCK', 'Num Lock'], ['KESC', 'Esc'],
+  // Aşağıdakiler için R4 programının güncel olması gerekir
+  ['KSLASH', '/ (eğik çizgi)'], ['KPERIOD', '. (nokta)'], ['KCOMMA', ', (virgül)'], ['KMINUS', '- (eksi)'],
+  ['KEQUAL', '= (eşittir)'], ['KSEMICOLON', '; (noktalı virgül)'], ['KQUOTE', "' (tırnak)"],
+  ['KLBRACKET', '[ (köşeli ayraç)'], ['KRBRACKET', '] (köşeli ayraç)'], ['KBACKSLASH', '\\ (ters eğik çizgi)'],
+  ['KGRAVE', '` (ters tırnak)'], ['KINTL', '< > (Türkçe klavyedeki fazladan tuş)'],
+  ['KLSHIFT', 'Sol Shift'], ['X59', 'Sağ Shift'], ['KLCTRL', 'Sol Ctrl'], ['XE014', 'Sağ Ctrl'],
+  ['KLALT', 'Sol Alt'], ['XE011', 'Sağ Alt (AltGr)'], ['KCAPS', 'Caps Lock'], ['KSCROLL', 'Scroll Lock'],
+  ['KAPPS', 'Menü tuşu'], ['KLGUI', 'Sol Windows'], ['XE027', 'Sağ Windows'],
+  ['KSHIFT+P', 'Shift + P'], ['KCTRL+P', 'Ctrl + P'], ['KALT+P', 'Alt + P'],
+  ['KSHIFT+ENTER', 'Shift + Enter'], ['KCTRL+ENTER', 'Ctrl + Enter'], ['KALT+ENTER', 'Alt + Enter'],
+  // Standart dışı kodlar (F13–F24 ve bazı klavyelerdeki ek tuşlar)
+  ...[['08', 'F13'], ['10', 'F14'], ['18', 'F15'], ['20', 'F16'], ['28', 'F17'], ['30', 'F18'], ['38', 'F19'],
+    ['40', 'F20'], ['48', 'F21'], ['50', 'F22'], ['57', 'F23'], ['5F', 'F24'], ['13', 'Ek tuş 13'], ['51', 'Ek tuş 51'],
+    ['64', 'Ek tuş 64'], ['67', 'Ek tuş 67'], ['6A', 'Ek tuş 6A']].map(([c, t]) => [`X${c}`, `${t} (kod ${c})`]),
+  // Çoklu ortam / güç tuşları
+  ...[['37', 'Güç'], ['3F', 'Uyku'], ['5E', 'Uyan'], ['4D', 'Sonraki parça'], ['15', 'Önceki parça'], ['3B', 'Durdur'],
+    ['34', 'Oynat/Duraklat'], ['23', 'Sessiz'], ['32', 'Ses +'], ['21', 'Ses -'], ['50', 'Medya'], ['48', 'E-posta'],
+    ['2B', 'Hesap makinesi'], ['40', 'Bilgisayarım'], ['10', 'Web ara'], ['3A', 'Web ana sayfa'], ['38', 'Web geri'],
+    ['30', 'Web ileri'], ['28', 'Web dur'], ['20', 'Web yenile'], ['18', 'Sık kullanılanlar']].map(([c, t]) => [`XE0${c}`, `${t} (kod E0 ${c})`]),
 ];
 const FINDER_RES = { ok: 'Doğru ürün geldi ✓', other: 'Başka bir şey oldu', none: 'Tepki yok' };
 
 function finderState() {
-  if (!settings.finder || typeof settings.finder !== 'object') settings.finder = { plu: '', idx: 0, res: {} };
+  if (!settings.finder || typeof settings.finder !== 'object' || settings.finder.v !== 2) {
+    settings.finder = { v: 2, plu: settings.finder?.plu || '', idx: 0, res: {} };
+  }
   return settings.finder;
 }
 
@@ -1256,7 +1270,7 @@ function finderHTML() {
   const cur = done ? null : FINDER_KEYS[f.idx];
   const tried = FINDER_KEYS.filter(([k]) => f.res[k]);
   return `
-    <p class="muted">Seçtiğiniz PLU numarasını yazar, ardından sıradaki tuşa basar. Terazide <b>o PLU'nun ürünü</b> gelirse "Doğru ürün geldi"ye basın; tuş kaydedilir. Her denemeden önce terazide <b>C</b> ile ekranı temizleyin. Menü açılırsa terazide ESC'ye basın.</p>
+    <p class="muted">Seçtiğiniz PLU numarasını yazar, ardından sıradaki tuşa basar. Terazide <b>o PLU'nun ürünü</b> gelirse "Doğru ürün geldi"ye basın; tuş kaydedilir. Denemeden önce terazide <b>586'yı 0</b> yapın (yoksa terazi numarayı kendisi çağırır). Her denemeden önce terazide <b>C</b> ile ekranı temizleyin; menü açılırsa ESC'ye basın.</p>
     <input type="text" inputmode="numeric" id="fPlu" placeholder="Terazide kayıtlı bir PLU (ör. 4060)" value="${esc(f.plu)}">
     <p style="margin:10px 0 6px" id="fNow"><b>${done ? 'Liste bitti. Sonuçların ekran görüntüsünü gönderin.' : `Sıradaki: ${esc(cur[1])} (${f.idx + 1}/${FINDER_KEYS.length})`}</b></p>
     <div class="row">
@@ -1282,16 +1296,16 @@ function bindFinder(box) {
   $('#fPlu', box).onchange = (e) => { f.plu = cleanPLU(e.target.value); saveSettings(); };
   $('#fPrev', box).onclick = () => move(-1);
   $('#fSkip', box).onclick = () => move(1);
-  $('#fReset', box).onclick = () => { settings.finder = { plu: f.plu, idx: 0, res: {} }; saveSettings(); box.innerHTML = finderHTML(); bindFinder(box); };
+  $('#fReset', box).onclick = () => { settings.finder = { v: 2, plu: f.plu, idx: 0, res: {} }; saveSettings(); box.innerHTML = finderHTML(); bindFinder(box); };
   $('#fTry', box).onclick = async () => {
     const plu = cleanPLU($('#fPlu', box).value);
     if (!plu) return toast('Önce terazide kayıtlı bir PLU numarası yazın', 'err');
     if (!r4.connected) return toast('Önce R4\'e bağlanın', 'err');
     f.plu = plu;
     const digits = settings.pluDigits > 0 ? plu.padStart(settings.pluDigits, '0') : plu;
-    const [key, label] = FINDER_KEYS[f.idx];
-    const reply = await r4.send(`${settings.digitMode}${digits} W300 K${key}`).catch((e) => 'ERR ' + e.message);
-    if (reply.includes('bilinmiyor')) return toast('R4 programı eski: terazi_r4.ino dosyasını yeniden yükleyin', 'err', 6000);
+    const [cmd, label] = FINDER_KEYS[f.idx];
+    const reply = await r4.send(`${settings.digitMode}${digits} W300 ${cmd}`).catch((e) => 'ERR ' + e.message);
+    if (reply.includes('bilinmiyor') || reply.includes('komut yok')) return toast('Bu tuş için R4 programı güncel olmalı. Şimdilik "Atla"ya basın.', 'err', 6000);
     if (reply.startsWith('ERR')) return toast(`${label}: ${reply}`, 'err');
     toast(`${plu} + ${label} gönderildi. Terazide ne oldu?`, 'info', 4000);
     $('#fAns', box).hidden = false;
@@ -1300,7 +1314,7 @@ function bindFinder(box) {
     const [key, label] = FINDER_KEYS[f.idx];
     f.res[key] = r;
     if (r === 'ok') {
-      settings.afterPlu = `W300 K${key}`;
+      settings.afterPlu = `W300 ${key}`;
       saveSettings();
       toast(`Bulundu: ${label}. PLU'dan sonra basılacak tuş olarak kaydedildi.`, 'ok', 6000);
       renderR4Pane();
