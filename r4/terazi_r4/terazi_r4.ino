@@ -15,7 +15,10 @@
 //   N0012    sağdaki tuş takımının rakamlarıyla yazar
 //   KRIGHT   adı verilen tuşa basar (RIGHT, LEFT, UP, DOWN, ENTER, KPENTER, ESC, BKSP, TAB,
 //            SPACE, NUMLOCK, HOME, END, PGUP, PGDN, INSERT, DELETE, F1..F12, KPPLUS, KPMINUS,
-//            KPSTAR, KPSLASH, KPDOT ya da tek harf A..Z)
+//            KPSTAR, KPSLASH, KPDOT, MINUS, EQUAL, COMMA, PERIOD, SLASH, SEMICOLON, QUOTE,
+//            LBRACKET, RBRACKET, BACKSLASH, GRAVE, INTL, CAPS, SCROLL, APPS, LGUI, LSHIFT, LCTRL,
+//            LALT ya da tek harf A..Z). Birlikte basmak için: KSHIFT+P, KCTRL+P, KALT+P
+//   X4E      ham PS/2 kodunu (onaltılık) basar; XE07D gibi E0 ile başlayan genişletilmiş kod da olur
 //   W500     500 ms bekler
 // Örnek: "D0012 KRIGHT"  ->  0012 yazar, sağ ok tuşuna basar.
 // Yanıt: "OK" ya da "ERR <neden>".
@@ -191,6 +194,12 @@ const KeyDef KEYS[] = {
   {"F1", 0x05, false}, {"F2", 0x06, false}, {"F3", 0x04, false}, {"F4", 0x0C, false},
   {"F5", 0x03, false}, {"F6", 0x0B, false}, {"F7", 0x83, false}, {"F8", 0x0A, false},
   {"F9", 0x01, false}, {"F10", 0x09, false}, {"F11", 0x78, false}, {"F12", 0x07, false},
+  {"MINUS", 0x4E, false}, {"EQUAL", 0x55, false}, {"COMMA", 0x41, false}, {"PERIOD", 0x49, false},
+  {"SLASH", 0x4A, false}, {"SEMICOLON", 0x4C, false}, {"QUOTE", 0x52, false}, {"LBRACKET", 0x54, false},
+  {"RBRACKET", 0x5B, false}, {"BACKSLASH", 0x5D, false}, {"GRAVE", 0x0E, false}, {"INTL", 0x61, false},
+  {"CAPS", 0x58, false}, {"SCROLL", 0x7E, false}, {"APPS", 0x2F, true}, {"LGUI", 0x1F, true},
+  {"LSHIFT", 0x12, false}, {"SHIFT", 0x12, false}, {"LCTRL", 0x14, false}, {"CTRL", 0x14, false},
+  {"LALT", 0x11, false}, {"ALT", 0x11, false},
 };
 const unsigned char TOP_DIGITS[10] = {0x45, 0x16, 0x1E, 0x26, 0x25, 0x2E, 0x36, 0x3D, 0x3E, 0x46};
 const unsigned char PAD_DIGITS[10] = {0x70, 0x69, 0x72, 0x7A, 0x6B, 0x73, 0x74, 0x6C, 0x75, 0x7D};
@@ -204,6 +213,36 @@ bool findKey(const char *name, unsigned char &code, bool &ext) {
     if (strcmp(k.name, name) == 0) { code = k.code; ext = k.ext; return true; }
   }
   return false;
+}
+
+bool pressOnly(unsigned char code, bool ext) {
+  if (ext && !sendByte(0xE0)) return false;
+  return sendByte(code);
+}
+bool releaseOnly(unsigned char code, bool ext) {
+  if (ext && !sendByte(0xE0)) return false;
+  if (!sendByte(0xF0)) return false;
+  return sendByte(code);
+}
+
+// "SHIFT+P" gibi birlikte basılan tuşlar: önce değiştiriciler basılır, sonra tuş, sonra hepsi bırakılır.
+// Dönüş: 0 = tamam, 1 = tuş bilinmiyor, 2 = terazi cevapsız.
+int pressCombo(char *name) {
+  const int MAXK = 4;
+  unsigned char codes[MAXK];
+  bool exts[MAXK];
+  int n = 0;
+  char *save = nullptr;
+  for (char *part = strtok_r(name, "+", &save); part; part = strtok_r(nullptr, "+", &save)) {
+    if (n >= MAXK || !findKey(part, codes[n], exts[n])) return 1;
+    n++;
+  }
+  if (n == 0) return 1;
+  for (int i = 0; i < n - 1; i++) if (!pressOnly(codes[i], exts[i])) return 2;
+  bool ok = sendKey(codes[n - 1], exts[n - 1]);
+  for (int i = n - 2; i >= 0; i--) ok = releaseOnly(codes[i], exts[i]) && ok;
+  delay(KEY_GAP_MS);
+  return ok ? 0 : 2;
 }
 
 // ---------- Komut çalıştırma ----------
@@ -229,10 +268,19 @@ void runLine(char *line) {
         if (!sendKey(code, false)) { reply("ERR terazi cevapsiz"); return; }
       }
     } else if (kind == 'K') {
-      unsigned char code;
-      bool ext;
-      if (!findKey(arg, code, ext)) { reply("ERR tus bilinmiyor"); return; }
-      if (!sendKey(code, ext)) { reply("ERR terazi cevapsiz"); return; }
+      char name[24];
+      strncpy(name, arg, sizeof(name) - 1);
+      name[sizeof(name) - 1] = 0;
+      const int r = pressCombo(name);
+      if (r == 1) { reply("ERR tus bilinmiyor"); return; }
+      if (r == 2) { reply("ERR terazi cevapsiz"); return; }
+    } else if (kind == 'X') {
+      bool ext = false;
+      if (arg[0] == 'E' && arg[1] == '0' && arg[2]) { ext = true; arg += 2; }
+      char *end = nullptr;
+      const unsigned long v = strtoul(arg, &end, 16);
+      if (!arg[0] || *end || v == 0 || v > 0xFF) { reply("ERR kod hatali"); return; }
+      if (!sendKey((unsigned char)v, ext)) { reply("ERR terazi cevapsiz"); return; }
     } else if (kind == 'W') {
       unsigned long ms = strtoul(arg, nullptr, 10);
       if (ms > 10000UL) ms = 10000UL;

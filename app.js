@@ -121,7 +121,7 @@ const DEFAULTS = {
   pin: '',
   pluDigits: 4,
   digitMode: 'D',
-  afterPlu: 'KP',
+  afterPlu: '',
   keepAwake: true,
   cameraId: '',
   compareKeys: ['mobilenet-v3-large', 'dinov2-base', 'dinov3-base', 'siglip2-base'],
@@ -1212,11 +1212,96 @@ async function runComparison() {
 }
 
 // --- Terazi (R4) sekmesi ---
-const PRESETS = [['P tuşu (PLU)', 'KP'], ['P + Enter (etiket)', 'KP W600 KENTER'], ['Sağ ok', 'KRIGHT'], ['Enter', 'KENTER'], ['586 beklemesi (1,2 sn)', 'W1200'], ['Sağ ok + Enter', 'KRIGHT W400 KENTER'], ['Hiçbiri', '']];
+const PRESETS = [['Sağ ok', 'KRIGHT'], ['Enter', 'KENTER'], ['586 beklemesi (1,2 sn)', 'W1200'], ['Sağ ok + Enter', 'KRIGHT W400 KENTER'], ['Hiçbiri', '']];
 const TEST_KEYS = [['Sağ ok', 'RIGHT'], ['Sol ok', 'LEFT'], ['Yukarı ok', 'UP'], ['Aşağı ok', 'DOWN'], ['Enter', 'ENTER'], ['Tuş takımı Enter', 'KPENTER'], ['Esc', 'ESC'], ['Geri sil', 'BKSP'], ['Tab', 'TAB'], ['Boşluk', 'SPACE'], ['Num Lock', 'NUMLOCK'],
   ['Home', 'HOME'], ['End', 'END'], ['Page Up', 'PGUP'], ['Page Down', 'PGDN'], ['Insert', 'INSERT'], ['Delete', 'DELETE'], ['Tuş takımı +', 'KPPLUS'], ['Tuş takımı -', 'KPMINUS'], ['Tuş takımı *', 'KPSTAR'], ['Tuş takımı /', 'KPSLASH'], ['Tuş takımı .', 'KPDOT'],
   ...Array.from({ length: 12 }, (_, i) => [`F${i + 1}`, `F${i + 1}`]), ['P', 'P']];
 const TOKEN_RE = /^(K[A-Z0-9_]+|W\d{1,5}|[DN]\d{1,8})$/;
+
+// PLU tuşu bulucu: terazinin PC klavyesinde hangi tuşu PLU tuşu olarak okuduğunu sırayla dener.
+// (Denenip PLU olmadığı görülenler: F1-F12, oklar, Home/End/PgUp/PgDn/Insert/Delete, Tab, Boşluk,
+//  tuş takımı + - * / . Enter, P harfi.)
+const FINDER_KEYS = [
+  ['ENTER', 'Enter'], ['BKSP', 'Geri sil (Backspace)'],
+  ['SHIFT+P', 'Shift + P'], ['CTRL+P', 'Ctrl + P'], ['ALT+P', 'Alt + P'],
+  ['SHIFT+ENTER', 'Shift + Enter'], ['CTRL+ENTER', 'Ctrl + Enter'], ['ALT+ENTER', 'Alt + Enter'],
+  ['SLASH', '/ (eğik çizgi)'], ['PERIOD', '. (nokta)'], ['COMMA', ', (virgül)'], ['MINUS', '- (eksi)'],
+  ['EQUAL', '= (eşittir)'], ['SEMICOLON', '; (noktalı virgül)'], ['QUOTE', "' (tırnak)"],
+  ['LBRACKET', '[ (köşeli ayraç)'], ['RBRACKET', '] (köşeli ayraç)'], ['BACKSLASH', '\\ (ters eğik çizgi)'],
+  ['GRAVE', '` (ters tırnak)'], ['INTL', '< > (Türkçe klavyedeki fazladan tuş)'],
+  ['CAPS', 'Caps Lock'], ['SCROLL', 'Scroll Lock'], ['APPS', 'Menü tuşu'], ['LGUI', 'Windows tuşu'],
+  ...'ABCDEFGHIJKLMNOQRSTUVWXYZ'.split('').map((c) => [c, `${c} harfi`]),
+  ['ESC', 'Esc'],
+];
+const FINDER_RES = { ok: 'Doğru ürün geldi ✓', other: 'Başka bir şey oldu', none: 'Tepki yok' };
+
+function finderState() {
+  if (!settings.finder || typeof settings.finder !== 'object') settings.finder = { plu: '', idx: 0, res: {} };
+  return settings.finder;
+}
+
+function finderHTML() {
+  const f = finderState();
+  const done = f.idx >= FINDER_KEYS.length;
+  const cur = done ? null : FINDER_KEYS[f.idx];
+  const tried = FINDER_KEYS.filter(([k]) => f.res[k]);
+  return `
+    <p class="muted">Seçtiğiniz PLU numarasını yazar, ardından sıradaki tuşa basar. Terazide <b>o PLU'nun ürünü</b> gelirse "Doğru ürün geldi"ye basın; tuş kaydedilir. Her denemeden önce terazide <b>C</b> ile ekranı temizleyin. Menü açılırsa terazide ESC'ye basın.</p>
+    <input type="text" inputmode="numeric" id="fPlu" placeholder="Terazide kayıtlı bir PLU (ör. 4060)" value="${esc(f.plu)}">
+    <p style="margin:10px 0 6px" id="fNow"><b>${done ? 'Liste bitti. Sonuçların ekran görüntüsünü gönderin.' : `Sıradaki: ${esc(cur[1])} (${f.idx + 1}/${FINDER_KEYS.length})`}</b></p>
+    <div class="row">
+      <button class="btn" id="fTry" type="button" ${done ? 'disabled' : ''}>Dene</button>
+      <button class="btn ghost" id="fPrev" type="button" ${f.idx === 0 ? 'disabled' : ''}>← Önceki</button>
+      <button class="btn ghost" id="fSkip" type="button" ${done ? 'disabled' : ''}>Atla →</button>
+    </div>
+    <div class="row" id="fAns" hidden style="margin-top:8px">
+      <button class="btn" id="fOk" type="button">Doğru ürün geldi</button>
+      <button class="btn ghost" id="fOther" type="button">Başka bir şey oldu</button>
+      <button class="btn ghost" id="fNone" type="button">Tepki yok</button>
+    </div>
+    <details style="margin-top:8px"><summary>Sonuçlar (${tried.length})</summary>
+      <div class="log">${esc(tried.map(([k, t]) => `${t}: ${FINDER_RES[f.res[k]]}`).join('\n') || 'Henüz deneme yok')}</div>
+    </details>
+    <button class="btn small ghost" id="fReset" type="button" style="margin-top:8px">Baştan başla</button>`;
+}
+
+function bindFinder(box) {
+  const f = finderState();
+  const rerender = () => { box.innerHTML = finderHTML(); bindFinder(box); };
+  const move = (d) => { f.idx = Math.max(0, Math.min(FINDER_KEYS.length, f.idx + d)); saveSettings(); rerender(); };
+  $('#fPlu', box).onchange = (e) => { f.plu = cleanPLU(e.target.value); saveSettings(); };
+  $('#fPrev', box).onclick = () => move(-1);
+  $('#fSkip', box).onclick = () => move(1);
+  $('#fReset', box).onclick = () => { settings.finder = { plu: f.plu, idx: 0, res: {} }; saveSettings(); box.innerHTML = finderHTML(); bindFinder(box); };
+  $('#fTry', box).onclick = async () => {
+    const plu = cleanPLU($('#fPlu', box).value);
+    if (!plu) return toast('Önce terazide kayıtlı bir PLU numarası yazın', 'err');
+    if (!r4.connected) return toast('Önce R4\'e bağlanın', 'err');
+    f.plu = plu;
+    const digits = settings.pluDigits > 0 ? plu.padStart(settings.pluDigits, '0') : plu;
+    const [key, label] = FINDER_KEYS[f.idx];
+    const reply = await r4.send(`${settings.digitMode}${digits} W300 K${key}`).catch((e) => 'ERR ' + e.message);
+    if (reply.includes('bilinmiyor')) return toast('R4 programı eski: terazi_r4.ino dosyasını yeniden yükleyin', 'err', 6000);
+    if (reply.startsWith('ERR')) return toast(`${label}: ${reply}`, 'err');
+    toast(`${plu} + ${label} gönderildi. Terazide ne oldu?`, 'info', 4000);
+    $('#fAns', box).hidden = false;
+  };
+  const answer = (r) => {
+    const [key, label] = FINDER_KEYS[f.idx];
+    f.res[key] = r;
+    if (r === 'ok') {
+      settings.afterPlu = `W300 K${key}`;
+      saveSettings();
+      toast(`Bulundu: ${label}. PLU'dan sonra basılacak tuş olarak kaydedildi.`, 'ok', 6000);
+      renderR4Pane();
+      return;
+    }
+    move(1);
+  };
+  $('#fOk', box).onclick = () => answer('ok');
+  $('#fOther', box).onclick = () => answer('other');
+  $('#fNone', box).onclick = () => answer('none');
+}
 
 function renderR4Pane() {
   pane.innerHTML = `
@@ -1232,18 +1317,21 @@ function renderR4Pane() {
     <input type="text" id="after" value="${esc(settings.afterPlu)}" autocapitalize="characters" spellcheck="false" autocomplete="off">
     <div class="preset">${PRESETS.map(([t, v]) => `<button class="btn small ghost" type="button" data-pre="${esc(v)}">${esc(t)}</button>`).join('')}</div>
     <p class="muted">PLU 12 için gönderilecek komut: <b id="seqPrev">${esc(pluSequence('12'))}</b></p>
+    <h3>PLU tuşu bulucu</h3>
+    <div class="card" id="finderBox">${finderHTML()}</div>
     <h3>Tuş testi</h3>
-    <p class="muted">Terazide PLU numarasını yazdıktan sonra hangi tuşun ürünü çağırdığını bulmak için tuşları tek tek deneyin. Bulduğunuz tuşu yukarıdaki kutuya yazın.</p>
+    <p class="muted">Tuşları tek tek göndermek için. Bulduğunuz tuşu yukarıdaki kutuya yazın.</p>
     <div class="preset">${TEST_KEYS.map(([t, k]) => `<button class="btn small" type="button" data-key="${k}">${esc(t)}</button>`).join('')}</div>
     <div class="row" style="margin-top:10px"><input type="text" inputmode="numeric" id="testPlu" placeholder="Test PLU (ör. 12)" style="flex:1"><button class="btn" id="testGo" type="button">PLU gönder</button><button class="btn ghost" id="digitsOnly" type="button">Yalnız rakamlar</button></div>
     <h3>Harf tuşları</h3>
-    <p class="muted">Terazi PC klavyesinden gelen harfleri hızlı tuş olarak okuyabilir. Menü 1880'de hangi harfin hangi hızlı tuşa denk geldiğini görmek için kullanın.</p>
+    <p class="muted">Terazi bazı harfleri hızlı tuş gibi okuyabilir (ör. P, kayıtlı bir ürünü çağırdı).</p>
     <div class="preset">${'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('').map((c) => `<button class="btn small ghost" type="button" data-key="${c}">${c}</button>`).join('')}</div>
     <div class="row" style="margin-top:10px"><input type="text" id="rawCmd" placeholder="Serbest komut (ör. KZ veya D12 W500 KZ)" autocapitalize="characters" spellcheck="false" autocomplete="off" style="flex:1"><button class="btn" id="rawGo" type="button">Gönder</button></div>
     <h3>R4 mesajları</h3>
     <div class="log" id="r4Log">${esc(r4Log.join('\n'))}</div>`;
   $('#r4Con').onclick = connectR4;
   $('#r4Dis').onclick = () => r4.disconnect();
+  bindFinder($('#finderBox'));
   const prev = () => { $('#seqPrev').textContent = pluSequence('12'); };
   $('#digits').onchange = (e) => { settings.pluDigits = Number(e.target.value); saveSettings(); prev(); };
   $('#dmode').onchange = (e) => { settings.digitMode = e.target.value; saveSettings(); prev(); };
